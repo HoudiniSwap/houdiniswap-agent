@@ -32,6 +32,7 @@ new client, or a higher `budgetAtomic`, once it is spent.
 **Changed in 0.1.14:** the built-in recipient list (`DEFAULT_X402_PAY_TO`) and its export are
 removed. Without `payTo` any recipient is paid, within the caps; with `payTo` only the addresses
 listed for that network are, and an empty list refuses every payment on it.
+Requests now carry `User-Agent: houdiniswap-agent-shared/<version>`.
 
 **Changed in 0.1.12:** the $10 budget is new.
 
