@@ -185,8 +185,8 @@ Partner, `sxff` FixedFloat (CEX); `un` Uniswap, `jp` Jupiter, `rd` Raydium, `ps`
 | Tool | Description |
 |------|-------------|
 | `createExchange` | Create order from `quoteId`. Params: `addressTo` (required), `addressFrom` (required for DEX), `signatures` (DEX permit), `destinationTag` (XRP/XLM memo), `refundAddress` (**required when the quote was created with `fixed: true`** — otherwise a 422), `refundExtraId` (optional memo for that refund address, never required). Returns order with deposit address. |
-| `getOrder` | Get order by `houdiniId`. Shows status, deposit address, tx hashes. |
-| `getOrders` | List orders. Filter by `status`, `from`/`to` (ISO dates — **not** `dateFrom`/`dateTo`, which the API ignores), `anonymous`, `inTokenId`, `outTokenId`, `multiId`; sort with `sortBy`/`sortOrder`. **Only the last 48 hours are queryable** — an earlier `from` is silently clamped, with no error. |
+| `getOrder` | Get order by `houdiniId`. Shows status, deposit address, tx hashes. **Only your own orders** — created by the paying wallet (x402) or your partner account (API key) — and only for 48 hours. Any other ID returns 404 `NOT_FOUND`, same as an ID that does not exist; a 404 for an order you just created usually means a different wallet paid for this call (a Base wallet and a Solana wallet are different payers, so a Base→Solana failover changes it). |
+| `getOrders` | List orders. Filter by `status`, `from`/`to` (ISO dates — **not** `dateFrom`/`dateTo`, which the API ignores), `anonymous`, `inTokenId`, `outTokenId`, `multiId`; sort with `sortBy`/`sortOrder`. Lists only orders created by the paying wallet (x402) or your partner account (API key); a `multiId` that is not yours returns an empty list. **Only the last 48 hours are queryable** — an earlier `from` is silently clamped, with no error. |
 
 ### DEX-Specific
 | Tool | Description |

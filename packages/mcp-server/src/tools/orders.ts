@@ -6,7 +6,7 @@ import { asToolResult, compactOrder, compactOrderList } from "../shape.js";
 export const registerOrderTools = (server: McpServer, client: HoudiniClient) => {
     server.tool(
         "getOrder",
-        "Get the current status and details of a swap order by its Houdini ID.",
+        "Get the current status and details of a swap order by its Houdini ID. Only your own orders are visible — created by the paying wallet (x402) or your partner account (API key) — and only for 48 hours. Any other ID returns 404 NOT_FOUND, the same as an ID that does not exist; a 404 for an order you just created usually means a different wallet paid for this call.",
         {
             houdiniId: z.string().describe("The Houdini order ID (e.g. 'HOUDINI...')"),
             verbose: z.boolean().optional().describe("Return the full unfiltered API response. Raw pages are large — combine with a small pageSize (10 or less), or the response can exceed the client's tool-result limit and be discarded entirely."),
@@ -25,9 +25,12 @@ export const registerOrderTools = (server: McpServer, client: HoudiniClient) => 
         "getOrders",
         // It used to say "requires API key authentication". It does not: an x402
         // caller reaches it too, and the claim made the agent skip a working tool.
-        // Deliberately no promise about whose orders come back — see the note on
-        // x402 order scoping in docs/qa-test-guide.md.
-        "List swap orders with optional filters. Works with API-key or x402 authentication.",
+        // The API scopes orders to the caller: with x402, only orders created by the
+        // paying wallet; with an API key, the partner account's. Another wallet's
+        // order is never listed and a `multiId` that is not yours returns an empty
+        // list. See "Get orders" in the API reference
+        // (api-reference/partner-account/get-orders).
+        "List your swap orders from the last 48 hours, with optional filters. Lists only orders created by the paying wallet (x402) or your partner account (API key). Works with API-key or x402 authentication.",
         // Names mirror the API's query parameters exactly. The date filter used
         // to be sent as `dateFrom`/`dateTo`, which the API does not accept — it
         // takes `from`/`to` — so it was silently ignored and a request for
