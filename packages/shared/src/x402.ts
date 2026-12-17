@@ -24,28 +24,15 @@ export const isSvmSecretKey = (value: string): boolean => {
 };
 
 /**
- * The addresses HoudiniSwap's production API takes x402 payments at. A 402
- * naming any other recipient is refused. Other environments use other wallets:
- * pass `payTo` for them.
- *
- * These mirror the backend's X402_RECEIVING_ADDRESS and
- * X402_SOLANA_RECEIVING_ADDRESS. Changing either in production before installed
- * clients know the new address makes every one of them refuse to pay on that
- * network, and a client with only a Solana key loses every paid call. To rotate:
- * add the new address here next to the old one (several per network are
- * accepted), release, let clients update, then switch the backend, and only
- * drop the old address in a later release.
+ * A network, token and, when pinned, recipients this client agrees to pay
+ * with. Without `payTo` any recipient is paid: the API's wallet can then change
+ * without a client release, and the amount cap and budget bound what a hostile
+ * server can collect.
  */
-export const DEFAULT_X402_PAY_TO: Readonly<Record<X402Network, readonly string[]>> = {
-    base: ["0xe2FBF4e7F29Ad53F0D28BCbCF4088277C9916eAC"],
-    solana: ["Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x"],
-};
-
-/** A network, token and recipients this client agrees to pay with. */
 interface PaymentTarget {
     network: string;
     asset: string;
-    payTo: readonly string[];
+    payTo?: readonly string[];
     label: string;
 }
 
@@ -54,9 +41,10 @@ const NETWORK_ASSETS: Record<X402Network, { network: string; asset: string; name
     solana: { network: SOLANA_NETWORK, asset: USDC_SOLANA, name: "Solana" },
 };
 
-const paymentTarget = (network: X402Network, payTo: readonly string[]): PaymentTarget => {
+const paymentTarget = (network: X402Network, payTo?: readonly string[]): PaymentTarget => {
     const { network: caip, asset, name } = NETWORK_ASSETS[network];
-    return { network: caip, asset, payTo, label: `USDC on ${name} (${asset}) to ${payTo.join(" or ")}` };
+    const label = `USDC on ${name} (${asset})`;
+    return payTo ? { network: caip, asset, payTo, label: `${label} to ${payTo.join(" or ") || "no recipient"}` } : { network: caip, asset, label };
 };
 
 /** Whether `value` names a network x402 can pay on (`base` or `solana`). */
@@ -72,7 +60,8 @@ const isTarget = (r: PaymentRequirement | undefined, t: PaymentTarget): boolean 
     typeof r.asset === "string" &&
     sameAddress(t.network, r.asset, t.asset) &&
     typeof r.payTo === "string" &&
-    t.payTo.some((p) => sameAddress(t.network, r.payTo as string, p));
+    r.payTo !== "" &&
+    (t.payTo === undefined || t.payTo.some((p) => sameAddress(t.network, r.payTo as string, p)));
 
 /**
  * Ceiling on a single payment, in USDC atomic units (6 decimals).
@@ -102,10 +91,10 @@ export interface X402Options {
      */
     budgetAtomic?: bigint;
     /**
-     * Recipients this client pays, per network. A network given here replaces
-     * its entry in `DEFAULT_X402_PAY_TO`, so pointing at another HoudiniSwap
-     * environment means listing that environment's addresses. Several addresses
-     * per network are allowed, for a wallet change.
+     * Recipients this client pays, per network. A network left out pays
+     * whichever recipient the 402 names, still within the amount cap and the
+     * budget. A network given here pays only the addresses listed (several are
+     * allowed, for a wallet change); an empty list refuses every payment on it.
      */
     payTo?: Partial<Record<X402Network, readonly string[]>>;
     /**
@@ -128,8 +117,10 @@ export interface X402Options {
  * server" needs only a redirected base URL or a compromised host, not a broken
  * library.
  *
- * The recipient is pinned as well: with only the amount bounded, a hostile
- * server still collects the price of every call it is sent.
+ * The recipient is not pinned unless `payTo` says so: HoudiniSwap's receiving
+ * wallet has to be changeable without every client updating first. A hostile
+ * server can therefore collect the price of each call it is sent, up to the
+ * per-payment cap, and no more than the budget in total.
  *
  * This filters the offers before one is chosen, and the hook below refuses
  * outright if nothing survives — so the failure is a clear error rather than a
@@ -213,7 +204,7 @@ export const createX402Fetch = (keys: `0x${string}` | X402Keys, options: X402Opt
     const maxPaymentAtomic = options.maxPaymentAtomic ?? DEFAULT_MAX_PAYMENT_ATOMIC;
     const budgetAtomic = options.budgetAtomic ?? DEFAULT_BUDGET_ATOMIC;
     const targetFor = (network: X402Network): PaymentTarget =>
-        paymentTarget(network, options.payTo?.[network] ?? DEFAULT_X402_PAY_TO[network]);
+        paymentTarget(network, options.payTo?.[network]);
     const preferred = options.preferredNetwork ? targetFor(options.preferredNetwork) : undefined;
     // What this client has signed so far. Payments run one at a time (see the
     // queue below), so the check in the hook and the update after signing
@@ -255,12 +246,16 @@ export const createX402Fetch = (keys: `0x${string}` | X402Keys, options: X402Opt
         boundedPaymentPolicy(targets, maxPaymentAtomic) as unknown as Parameters<typeof client.registerPolicy>[0],
     );
 
+    const pinned = targets.some((t) => t.payTo !== undefined);
     const refusal = (offered: string): string =>
         `refusing to sign a payment of ${offered}. ` +
         `This client only signs ${targets.map((t) => t.label).join(" or ")} up to ${maxPaymentAtomic} atomic units ` +
-        `(${usdc(maxPaymentAtomic)}). A server asking for more than the endpoint's price, or naming ` +
-        "another recipient, should be treated as hostile. For another HoudiniSwap environment, set its " +
-        "recipients with the payTo option (HOUDINI_X402_PAY_TO_BASE / HOUDINI_X402_PAY_TO_SOLANA for the MCP server).";
+        `(${usdc(maxPaymentAtomic)}). A server asking for more than the endpoint's price, or for another ` +
+        `asset or chain${pinned ? ", or naming another recipient," : ","} should be treated as hostile.` +
+        (pinned
+            ? " The recipients are pinned with the payTo option (HOUDINI_X402_PAY_TO_BASE / HOUDINI_X402_PAY_TO_SOLANA " +
+              "for the MCP server): if HoudiniSwap's receiving address changed, update or unset them."
+            : "");
 
     // The policy filters; this makes the refusal legible instead of surfacing as
     // the library's generic "all requirements were filtered out".

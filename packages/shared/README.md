@@ -19,21 +19,26 @@ automatically with either.
 ## Payment safety
 
 Payment terms arrive from the server in the 402 challenge, so the client bounds what it will sign:
-**USDC on Base or Solana only (for the keys given), paid to HoudiniSwap's addresses
-(`DEFAULT_X402_PAY_TO`), up to $0.10 per call and $10 per client** by default. A server asking for
-more — or for a different asset, chain or recipient — is refused rather than signed. Every signed
+**USDC on Base or Solana only (for the keys given), up to $0.10 per call and $10 per client** by
+default. A server asking for more — or for a different asset or chain — is refused rather than
+signed. The recipient is whatever the 402 names unless you pin it with `payTo`, so HoudiniSwap can
+change its receiving wallet without a client release; a hostile server can therefore collect up to
+$0.10 per call, and no more than the budget in total. Every signed
 payment counts toward the $10, including one refused on the first network before the other is
 tried: with an empty Base wallet and a funded Solana one, each call signs twice. The budget lasts
 as long as the client (or `createX402Fetch` result); a long-running server that keeps one needs a
 new client, or a higher `budgetAtomic`, once it is spent.
 
-**Changed in 0.1.12:** the recipient pin and the $10 budget are new. A client pointed at another
-HoudiniSwap environment (`baseUrl`) is now refused there until its addresses are passed as `payTo`.
+**Changed in 0.1.14:** the built-in recipient list (`DEFAULT_X402_PAY_TO`) and its export are
+removed. Without `payTo` any recipient is paid, within the caps; with `payTo` only the addresses
+listed for that network are, and an empty list refuses every payment on it.
+
+**Changed in 0.1.12:** the $10 budget is new.
 
 ```ts
 createX402Fetch(key, { maxPaymentAtomic: 10_000n })  // tighten to $0.01
 createX402Fetch(key, { budgetAtomic: 50_000_000n })  // allow $50 in total
-createX402Fetch(key, { payTo: { base: ["0x…"] } })   // another HoudiniSwap environment
+createX402Fetch(key, { payTo: { base: ["0x…"] } })   // pay only this address on Base
 ```
 
 Payments are serialised with a ~5s floor between them: the facilitator settles each on-chain, and

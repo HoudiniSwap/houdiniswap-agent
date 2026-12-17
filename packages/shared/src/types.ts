@@ -7,7 +7,7 @@ export interface HoudiniConfig {
     onPayment?: (payment: X402Payment) => void;
     /** x402 only: who may be paid and how much in total. See `X402Options`. */
     x402?: {
-        /** Recipients per network, replacing the production defaults for the networks given. */
+        /** Recipients per network. A network left out pays any recipient, within the caps. */
         payTo?: Partial<Record<X402Network, readonly string[]>>;
         /** Total this client may sign, in USDC atomic units. Defaults to $10. */
         budgetAtomic?: bigint;

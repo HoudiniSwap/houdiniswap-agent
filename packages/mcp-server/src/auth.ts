@@ -71,15 +71,22 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const USDC_AMOUNT = /^(\d+)(?:\.(\d{1,6}))?$/;
 
-/** A comma-separated list of addresses, or undefined (with a warning) when any entry is malformed. */
+/**
+ * A comma-separated list of addresses; undefined when unset (any recipient is
+ * paid). A list with a malformed entry becomes an empty list, which refuses
+ * every payment on that network: a typo in a pin must not turn into paying
+ * anyone.
+ */
 const readAddresses = (name: string, pattern: RegExp): string[] | undefined => {
     const value = readEnv(name);
     if (!value) return undefined;
     const addresses = value.split(",").map((a) => a.trim()).filter(Boolean);
     const bad = addresses.filter((a) => !pattern.test(a));
     if (addresses.length === 0 || bad.length > 0) {
-        console.error(`${name} has a malformed address (${bad.join(", ") || "empty"}) — ignoring it; the production recipients apply.`);
-        return undefined;
+        console.error(
+            `${name} has a malformed address (${bad.join(", ") || "empty"}) — no payment will be signed on that network until it is fixed or unset.`,
+        );
+        return [];
     }
     return addresses;
 };
@@ -87,10 +94,11 @@ const readAddresses = (name: string, pattern: RegExp): string[] | undefined => {
 /**
  * Who x402 may pay and how much in total, from the environment.
  *
- * HOUDINI_X402_PAY_TO_BASE / HOUDINI_X402_PAY_TO_SOLANA replace the production
- * recipients for a network (comma-separated, for another HoudiniSwap
- * environment or a wallet change). HOUDINI_X402_BUDGET_USDC caps what one
- * server process signs, in USDC (default 10).
+ * HOUDINI_X402_PAY_TO_BASE / HOUDINI_X402_PAY_TO_SOLANA, when set, pin the
+ * recipients for a network (comma-separated); unset, the network pays whichever
+ * recipient the API names, within the per-payment cap and the budget.
+ * HOUDINI_X402_BUDGET_USDC caps what one server process signs, in USDC
+ * (default 10).
  */
 export const getX402Policy = (): NonNullable<HoudiniConfig["x402"]> => {
     const policy: NonNullable<HoudiniConfig["x402"]> = {};
