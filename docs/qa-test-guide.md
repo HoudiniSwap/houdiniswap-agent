@@ -160,7 +160,7 @@ ls -l ~/.npm/_npx/*/node_modules/@houdiniswap/mcp-server/package.json
 
 ## Test plan
 
-Fifteen cases in dependency order. Each shows what to run, what should happen, and
+Twenty cases in dependency order. Each shows what to run, what should happen, and
 what a failure looks like.
 
 Cost markers: **[free]** local only · **[paid]** API fees only · **[funds]** moves
