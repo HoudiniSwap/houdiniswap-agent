@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { AGENT_SHARED_VERSION } from "../src/constants.js";
 import { HoudiniClient, HoudiniApiError } from "../src/client.js";
 import { createX402Fetch, X402PaymentUnconfirmedError } from "../src/x402.js";
 
@@ -115,6 +117,25 @@ describe("HoudiniClient", () => {
             expect(opts.method).toBe("POST");
             expect(opts.headers["Content-Type"]).toBe("application/json");
             expect(JSON.parse(opts.body)).toEqual({ quoteId: "q1", addressTo: "0xabc" });
+        });
+    });
+
+    describe("User-Agent", () => {
+        it("names this package and its version on GET and POST", async () => {
+            mockFetch.mockImplementation(async () => jsonResponse({}));
+            const client = new HoudiniClient({ auth: { type: "none" } });
+            await client.get("/tokens");
+            await client.post("/exchanges", {});
+            expect(mockFetch).toHaveBeenCalledTimes(2);
+
+            for (const [, opts] of mockFetch.mock.calls) {
+                expect(opts.headers["User-Agent"]).toBe(`houdiniswap-agent-shared/${AGENT_SHARED_VERSION}`);
+            }
+        });
+
+        it("carries the version in package.json", () => {
+            const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+            expect(AGENT_SHARED_VERSION).toBe(pkg.version);
         });
     });
 

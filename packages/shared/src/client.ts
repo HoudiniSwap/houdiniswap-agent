@@ -1,4 +1,4 @@
-import { USDC_BASE, USDC_SOLANA } from "./constants.js";
+import { USDC_BASE, USDC_SOLANA, USER_AGENT } from "./constants.js";
 import type { HoudiniConfig, HoudiniAuth, ApiError } from "./types.js";
 import { createX402Fetch } from "./x402.js";
 
@@ -180,6 +180,7 @@ export class HoudiniClient {
                 method: "GET",
                 headers: {
                     Accept: "application/json",
+                    "User-Agent": USER_AGENT,
                     ...this.getAuthHeaders(),
                 },
                 signal,
@@ -201,6 +202,7 @@ export class HoudiniClient {
                 headers: {
                     "Content-Type": "application/json",
                     Accept: "application/json",
+                    "User-Agent": USER_AGENT,
                     ...this.getAuthHeaders(),
                 },
                 body: JSON.stringify(body),
