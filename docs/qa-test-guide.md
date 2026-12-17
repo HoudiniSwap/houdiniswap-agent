@@ -6,8 +6,8 @@ literally.
 
 | | |
 |---|---|
-| `@houdiniswap/mcp-server` | 0.1.24 |
-| plugin | 0.1.18 |
+| `@houdiniswap/mcp-server` | 0.1.25 |
+| plugin | 0.1.19 |
 | tools | 16 |
 | network | Base (`eip155:8453`) or Solana (`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`) |
 
