@@ -35,10 +35,11 @@ vi.mock("@solana/kit", async (importOriginal) => ({
 const signedRequirements: Array<Record<string, unknown>> = [];
 
 // What the server offers in its 402 challenge. Tests override it to model a
-// hostile server.
-let paymentRequirements: Array<Record<string, unknown>> = [
+// hostile server. Reset before each test.
+const DEFAULT_REQUIREMENTS: Array<Record<string, unknown>> = [
     { scheme: "exact", network: "eip155:8453", amount: "100", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0xe2FBF4e7F29Ad53F0D28BCbCF4088277C9916eAC" },
 ];
+let paymentRequirements = DEFAULT_REQUIREMENTS;
 
 /**
  * Mirrors the real client's selection order — keep the registered networks,
@@ -114,6 +115,7 @@ vi.mock("@x402/core/client", () => ({
 }));
 
 const { createX402Fetch, isSvmSecretKey, X402PaymentUnconfirmedError } = await import("../src/x402.js");
+type X402Options = import("../src/x402.js").X402Options;
 const { registerExactSvmScheme } = await import("@x402/svm/exact/client");
 const { createKeyPairSignerFromBytes } = await import("@solana/kit");
 
@@ -121,6 +123,7 @@ const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
 beforeEach(() => {
+    paymentRequirements = DEFAULT_REQUIREMENTS;
     paymentEvents.length = 0;
     signedRequirements.length = 0;
     paymentSeq = 0;
@@ -321,14 +324,18 @@ describe("payment bounds", () => {
         ...over,
     });
 
-    const attempt = async (requirement: Record<string, unknown>) => {
+    // A recipient pin, as HOUDINI_X402_PAY_TO_BASE sets it. Without one any
+    // recipient is paid.
+    const PINNED = { payTo: { base: ["0xe2FBF4e7F29Ad53F0D28BCbCF4088277C9916eAC"] } };
+
+    const attempt = async (requirement: Record<string, unknown>, options: X402Options = {}) => {
         paymentRequirements = [requirement];
         mockFetch.mockReset();
         mockFetch.mockImplementation(async (_u: string, init?: RequestInit) => {
             const paid = Boolean((init?.headers as Record<string, string>)?.["x-payment"]);
             return new Response("{}", { status: paid ? 200 : 402 });
         });
-        const f = createX402Fetch(`0x${"11".repeat(32)}`);
+        const f = createX402Fetch(`0x${"11".repeat(32)}`, options);
         try {
             const res = await f("https://api.test/x");
             return res.status === 200 ? "SIGNED" : `status ${res.status}`;
@@ -368,25 +375,52 @@ describe("payment bounds", () => {
         await expect(f("https://api.test/x")).rejects.toThrow(/refusing to sign|filtered out/);
     });
 
-    it("refuses another recipient", async () => {
-        expect(await attempt(hostile({ payTo: "0x000000000000000000000000000000000000dEaD" }))).toMatch(/REFUSED|filtered out/);
+    // The API's receiving wallet must be changeable without a client release,
+    // so with no pin the recipient is whatever the 402 names.
+    it("pays any recipient when none is pinned", async () => {
+        expect(await attempt(hostile({ payTo: "0x000000000000000000000000000000000000dEaD" }))).toBe("SIGNED");
+        expect(signedRequirements.at(-1)?.payTo).toBe("0x000000000000000000000000000000000000dEaD");
     });
 
-    it("says what was offered and how to allow another environment when every offer is refused", async () => {
-        const result = await attempt(hostile({ payTo: "0x000000000000000000000000000000000000dEaD" }));
+    it("refuses another recipient when the recipients are pinned", async () => {
+        expect(await attempt(hostile({ payTo: "0x000000000000000000000000000000000000dEaD" }), PINNED)).toMatch(/REFUSED|filtered out/);
+    });
+
+    it("says what was offered and names the pin when a pinned recipient refuses every offer", async () => {
+        const result = await attempt(hostile({ payTo: "0x000000000000000000000000000000000000dEaD" }), PINNED);
         expect(result).toContain("refusing to sign a payment of 100 of 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on eip155:8453 to 0x000000000000000000000000000000000000dEaD");
         expect(result).toContain("HOUDINI_X402_PAY_TO_BASE");
     });
 
-    it("refuses an offer with no recipient", async () => {
+    it("does not mention recipients in a refusal when none is pinned", async () => {
+        const result = await attempt(hostile({ amount: "1000000000" }));
+        expect(result).toMatch(/^REFUSED: refusing to sign/);
+        expect(result).not.toContain("HOUDINI_X402_PAY_TO_BASE");
+        expect(result).not.toContain("another recipient");
+    });
+
+    it("refuses an offer with no recipient, pinned or not", async () => {
         expect(await attempt(hostile({ payTo: undefined }))).toMatch(/REFUSED|filtered out/);
+        expect(await attempt(hostile({ payTo: "" }))).toMatch(/REFUSED|filtered out/);
+        expect(await attempt(hostile({ payTo: undefined }), PINNED)).toMatch(/REFUSED|filtered out/);
     });
 
-    it("matches the Base recipient in any casing", async () => {
-        expect(await attempt(hostile({ payTo: "0xe2fbf4e7f29ad53f0d28bcbcf4088277c9916eac" }))).toBe("SIGNED");
+    it("still caps the amount, the asset and the chain for an arbitrary recipient", async () => {
+        const dead = { payTo: "0x000000000000000000000000000000000000dEaD" };
+        expect(await attempt(hostile({ ...dead, amount: "100001" }))).toMatch(/REFUSED|filtered out/);
+        expect(await attempt(hostile({ ...dead, asset: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef" }))).toMatch(/REFUSED|filtered out/);
+        expect(await attempt(hostile({ ...dead, network: "eip155:1" }))).toMatch(/REFUSED|filtered out/);
     });
 
-    it("pays the recipients given in payTo instead of the default ones", async () => {
+    it("matches a pinned Base recipient in any casing", async () => {
+        expect(await attempt(hostile({ payTo: "0xe2fbf4e7f29ad53f0d28bcbcf4088277c9916eac" }), PINNED)).toBe("SIGNED");
+    });
+
+    it("refuses every payment on a network pinned to an empty list", async () => {
+        expect(await attempt(hostile({}), { payTo: { base: [] } })).toMatch(/REFUSED|filtered out/);
+    });
+
+    it("with payTo, pays only the recipients listed", async () => {
         paymentRequirements = [hostile({ payTo: "0x1111111111111111111111111111111111111111" })];
         mockFetch.mockReset();
         mockFetch.mockImplementation(async (_u: string, init?: RequestInit) =>
@@ -498,6 +532,25 @@ describe("session budget", () => {
         expect(c.status).toBe("rejected");
         expect(String((c as PromiseRejectedResult).reason)).toMatch(/spending limit reached.*0\.0002 USDC.*0\.00025 USDC limit.*HOUDINI_X402_BUDGET_USDC/);
         expect(signedRequirements).toHaveLength(2);
+    });
+
+    // With no recipient pinned, the default $0.10 cap and $10 budget are all
+    // that bound a hostile server: 100 payments at the cap, then nothing.
+    it("holds the default $10 at the $0.10 cap for an arbitrary recipient", async () => {
+        vi.useFakeTimers();
+        paidOk();
+        paymentRequirements = [
+            { scheme: "exact", network: "eip155:8453", amount: "100000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD" },
+        ];
+        const f = createX402Fetch(`0x${"11".repeat(32)}`);
+        const results = Promise.allSettled(Array.from({ length: 101 }, (_, i) => f(`https://api.test/${i}`)));
+        await vi.advanceTimersByTimeAsync(101 * 5_000 + 60_000);
+        const settled = await results;
+
+        expect(settled.slice(0, 100).every((r) => r.status === "fulfilled")).toBe(true);
+        expect(settled[100].status).toBe("rejected");
+        expect(String((settled[100] as PromiseRejectedResult).reason)).toMatch(/spending limit reached.*10 USDC limit/);
+        expect(signedRequirements).toHaveLength(100);
     });
 
     it("is per client", async () => {
@@ -620,14 +673,20 @@ describe("Solana", () => {
         ...over,
     });
 
-    const attempt = async (keys: Parameters<typeof createX402Fetch>[0], offers: Array<Record<string, unknown>>) => {
+    const PINNED: X402Options = { payTo: { solana: ["Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x"] } };
+
+    const attempt = async (
+        keys: Parameters<typeof createX402Fetch>[0],
+        offers: Array<Record<string, unknown>>,
+        options: X402Options = {},
+    ) => {
         paymentRequirements = offers;
         mockFetch.mockReset();
         mockFetch.mockImplementation(async (_u: string, init?: RequestInit) => {
             const paid = Boolean((init?.headers as Record<string, string>)?.["x-payment"]);
             return new Response("{}", { status: paid ? 200 : 402 });
         });
-        const f = createX402Fetch(keys);
+        const f = createX402Fetch(keys, options);
         try {
             const res = await f("https://api.test/x");
             return res.status === 200 ? "SIGNED" : `status ${res.status}`;
@@ -679,12 +738,17 @@ describe("Solana", () => {
         expect(await attempt({ svm: SVM_KEY }, [solana({ amount: "1000000000" })])).toMatch(/REFUSED/);
     });
 
-    it("refuses another recipient on Solana", async () => {
-        expect(await attempt({ svm: SVM_KEY }, [solana({ payTo: "11111111111111111111111111111111" })])).toMatch(/REFUSED/);
+    it("pays any recipient on Solana when none is pinned", async () => {
+        expect(await attempt({ svm: SVM_KEY }, [solana({ payTo: "11111111111111111111111111111111" })])).toBe("SIGNED");
     });
 
-    it("matches the Solana recipient exactly, since base58 is case-sensitive", async () => {
-        expect(await attempt({ svm: SVM_KEY }, [solana({ payTo: "Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x".toLowerCase() })])).toMatch(/REFUSED/);
+    it("refuses another recipient on Solana when the recipients are pinned", async () => {
+        expect(await attempt({ svm: SVM_KEY }, [solana({ payTo: "11111111111111111111111111111111" })], PINNED)).toMatch(/REFUSED/);
+    });
+
+    it("matches a pinned Solana recipient exactly, since base58 is case-sensitive", async () => {
+        expect(await attempt({ svm: SVM_KEY }, [solana()], PINNED)).toBe("SIGNED");
+        expect(await attempt({ svm: SVM_KEY }, [solana({ payTo: "Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x".toLowerCase() })], PINNED)).toMatch(/REFUSED/);
     });
 
     it("registers the Solana scheme for mainnet only", async () => {
@@ -835,10 +899,17 @@ describe("Solana", () => {
             expect(signedNetworks()).toEqual(["eip155:8453"]);
         });
 
-        it("returns the first refusal when the other offer names another recipient", async () => {
+        it("returns the first refusal when the other offer names a recipient outside the pin", async () => {
             paymentRequirements = [base(), solana({ payTo: "11111111111111111111111111111111" })];
-            expect(await paying({ evm: EVM_KEY, svm: SVM_KEY }, {}, { "eip155:8453": "refused" })).toBe(402);
+            const pinned = { payTo: { solana: ["Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x"] } };
+            expect(await paying({ evm: EVM_KEY, svm: SVM_KEY }, pinned, { "eip155:8453": "refused" })).toBe(402);
             expect(signedNetworks()).toEqual(["eip155:8453"]);
+        });
+
+        it("falls back to another Solana recipient when none is pinned", async () => {
+            paymentRequirements = [base(), solana({ payTo: "11111111111111111111111111111111" })];
+            expect(await paying({ evm: EVM_KEY, svm: SVM_KEY }, {}, { "eip155:8453": "refused" })).toBe(200);
+            expect(signedNetworks()).toEqual(["eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"]);
         });
 
         it("counts the refused payment against the budget, and says the limit stopped the fallback", async () => {

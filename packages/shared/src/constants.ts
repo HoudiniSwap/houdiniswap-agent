@@ -9,3 +9,13 @@ export const BASE_NETWORK = "eip155:8453";
 
 /** Solana mainnet, as the API names it in a 402 challenge (CAIP-2). */
 export const SOLANA_NETWORK = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+
+/**
+ * This package's version, sent in the User-Agent so the API can tell which
+ * client versions are still in use (and so when an old client behaviour can be
+ * retired). Kept equal to package.json by a test.
+ */
+export const AGENT_SHARED_VERSION = "0.1.15";
+
+/** The User-Agent every request carries, paid retries included. */
+export const USER_AGENT = `houdiniswap-agent-shared/${AGENT_SHARED_VERSION}`;

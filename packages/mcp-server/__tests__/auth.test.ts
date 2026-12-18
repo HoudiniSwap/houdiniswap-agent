@@ -259,10 +259,27 @@ describe("getX402Policy", () => {
         });
     });
 
-    it("ignores a list with a malformed address, and says so", () => {
+    it("leaves the recipient unpinned when nothing is set, so any recipient is paid", () => {
+        expect(getX402Policy().payTo).toBeUndefined();
+    });
+
+    it("pins only the network that is set", () => {
+        process.env.HOUDINI_X402_PAY_TO_SOLANA = "Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x";
+        expect(getX402Policy()).toEqual({ payTo: { solana: ["Bdg25JW8RBHKeq5YDWDrbH5Q2H8GaZFwqD6G4zPn2P2x"] } });
+    });
+
+    // A typo in a pin must not fall back to paying anyone: the network is
+    // pinned to nobody until the value is fixed or unset.
+    it("refuses every recipient on a network whose list has a malformed address, and says so", () => {
         process.env.HOUDINI_X402_PAY_TO_BASE = "0x1111111111111111111111111111111111111111,not-an-address";
-        expect(getX402Policy()).toEqual({});
+        expect(getX402Policy()).toEqual({ payTo: { base: [] } });
         expect(console.error).toHaveBeenCalledWith(expect.stringContaining("HOUDINI_X402_PAY_TO_BASE"));
+        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("no payment will be signed on that network"));
+    });
+
+    it("refuses every recipient on a network set to an empty list", () => {
+        process.env.HOUDINI_X402_PAY_TO_SOLANA = " , ";
+        expect(getX402Policy()).toEqual({ payTo: { solana: [] } });
     });
 
     it("ignores an unexpanded placeholder", () => {
@@ -285,5 +302,80 @@ describe("getX402Policy", () => {
             expect(getX402Policy()).toEqual({});
         }
         expect(console.error).toHaveBeenCalledWith(expect.stringContaining("HOUDINI_X402_BUDGET_USDC"));
+    });
+});
+
+/**
+ * The policy read from the environment, fed to the real x402 signer (Base only:
+ * an EIP-3009 authorisation is signed offline, a Solana payment needs an RPC).
+ * Without a pin the client pays whichever recipient the 402 names, so the API's
+ * receiving wallet can change without a release; with one it refuses.
+ */
+describe("x402 recipient, end to end", () => {
+    const API_WALLET = "0x3333333333333333333333333333333333333333";
+    const challenge = (payTo: string) =>
+        Buffer.from(
+            JSON.stringify({
+                x402Version: 2,
+                resource: { url: "https://api.test/quotes", description: "", mimeType: "application/json" },
+                accepts: [
+                    {
+                        scheme: "exact",
+                        network: "eip155:8453",
+                        amount: "2000",
+                        asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                        payTo,
+                        maxTimeoutSeconds: 60,
+                        extra: { name: "USD Coin", version: "2" },
+                    },
+                ],
+            }),
+        ).toString("base64");
+
+    let saved: string | undefined;
+    const fetchMock = vi.fn();
+
+    beforeEach(() => {
+        saved = process.env.HOUDINI_X402_PAY_TO_BASE;
+        delete process.env.HOUDINI_X402_PAY_TO_BASE;
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        fetchMock.mockReset();
+        fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+            const headers = new Headers(init?.headers);
+            if (headers.has("payment-signature")) return new Response("{}", { status: 200 });
+            return new Response("{}", { status: 402, headers: { "payment-required": challenge(API_WALLET) } });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+    });
+
+    afterEach(() => {
+        if (saved === undefined) delete process.env.HOUDINI_X402_PAY_TO_BASE;
+        else process.env.HOUDINI_X402_PAY_TO_BASE = saved;
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    const pay = async () => {
+        const { createX402Fetch } = await import("@houdiniswap/agent-shared");
+        const f = createX402Fetch(VALID_KEY as `0x${string}`, getX402Policy());
+        return f("https://api.test/quotes");
+    };
+
+    it("pays the wallet the API names when no recipient is pinned", async () => {
+        expect((await pay()).status).toBe(200);
+        const signature = new Headers(fetchMock.mock.calls[1][1]?.headers).get("payment-signature") as string;
+        expect(JSON.parse(Buffer.from(signature, "base64").toString()).accepted.payTo).toBe(API_WALLET);
+    });
+
+    it("refuses that wallet when HOUDINI_X402_PAY_TO_BASE pins another one", async () => {
+        process.env.HOUDINI_X402_PAY_TO_BASE = "0xe2FBF4e7F29Ad53F0D28BCbCF4088277C9916eAC";
+        await expect(pay()).rejects.toThrow(/refusing to sign a payment of 2000 .* to 0x3333333333333333333333333333333333333333/);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses every wallet when HOUDINI_X402_PAY_TO_BASE is malformed", async () => {
+        process.env.HOUDINI_X402_PAY_TO_BASE = "0xe2FB";
+        await expect(pay()).rejects.toThrow(/refusing to sign/);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });
