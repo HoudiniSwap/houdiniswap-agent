@@ -48,6 +48,13 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Audit production dependencies
+        # A Critical advisory on a runtime dependency of any package stops the
+        # release. It reads only the lockfile, so it runs before anything is
+        # installed. If the registry's advisory lookup fails, the step fails
+        # too: re-run the workflow once the registry answers.
+        run: npm audit --omit=dev --audit-level=critical --package-lock-only
+
       - name: Install dependencies
         # Same flags as CI, so a dependency that starts needing an install
         # script fails there first rather than here.
