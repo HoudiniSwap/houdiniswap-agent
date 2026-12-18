@@ -15,7 +15,7 @@ export const SOLANA_NETWORK = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
  * client versions are still in use (and so when an old client behaviour can be
  * retired). Kept equal to package.json by a test.
  */
-export const AGENT_SHARED_VERSION = "0.1.14";
+export const AGENT_SHARED_VERSION = "0.1.15";
 
 /** The User-Agent every request carries, paid retries included. */
 export const USER_AGENT = `houdiniswap-agent-shared/${AGENT_SHARED_VERSION}`;
