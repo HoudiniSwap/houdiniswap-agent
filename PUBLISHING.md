@@ -7,6 +7,10 @@
 differs from the registry, in dependency order (`agent-shared` → `mcp-server` → `ai-tools`).
 Merging a PR that touches no version publishes nothing.
 
+Before it builds, the workflow runs `npm audit --omit=dev --audit-level=critical` on the lockfile.
+A Critical advisory on a production dependency fails it, and nothing is published until that
+dependency is updated.
+
 Auth is npm **trusted publishing** (OIDC): npm trusts the workflow's identity, so there is no
 `NPM_TOKEN` to store or rotate and the account's hardware security key is never involved — which
 is what made manual publishing awkward, since the browser approval needs a real TTY. Provenance

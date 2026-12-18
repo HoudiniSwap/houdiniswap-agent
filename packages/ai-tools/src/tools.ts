@@ -55,14 +55,14 @@ export const createTools = (client: HoudiniClient) => ({
     }),
 
     getOrder: tool({
-        description: "Get the current status and details of a swap order by its Houdini ID.",
+        description: "Get the current status and details of a swap order by its Houdini ID. Only your own orders are visible — created by the paying wallet (x402) or your partner account (API key) — and only for 48 hours. Any other ID returns 404 NOT_FOUND, the same as an ID that does not exist; a 404 for an order you just created usually means a different wallet paid for this call.",
         inputSchema: orderSchema,
         // Encoded: an unescaped id of "../chains" reaches a different endpoint.
         execute: async ({ houdiniId }) => client.get<Order>(`/orders/${encodeURIComponent(houdiniId)}`),
     }),
 
     getOrders: tool({
-        description: "List swap orders with optional filters. Works with API-key or x402 authentication.",
+        description: "List your swap orders from the last 48 hours, with optional filters. Lists only orders created by the paying wallet (x402) or your partner account (API key). Works with API-key or x402 authentication.",
         inputSchema: ordersSchema,
         execute: async (params) =>
             client.get<{ orders: Order[]; totalPages: number }>("/orders", params),
