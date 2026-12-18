@@ -160,7 +160,7 @@ ls -l ~/.npm/_npx/*/node_modules/@houdiniswap/mcp-server/package.json
 
 ## Test plan
 
-Fifteen cases in dependency order. Each shows what to run, what should happen, and
+Twenty cases in dependency order. Each shows what to run, what should happen, and
 what a failure looks like.
 
 Cost markers: **[free]** local only · **[paid]** API fees only · **[funds]** moves
@@ -463,6 +463,15 @@ because each `npm exec` parent outlives its client session and nothing reaps it.
 Every one of them holds your wallet key in `/proc/<pid>/environ`. This is the real
 mechanism behind [the restart trap](#the-trap-that-will-waste-your-afternoon).
 
+#### T19 — Orders are scoped to the paying wallet **[paid]**
+
+1. With wallet A, create any order and note its `houdiniId`.
+2. With wallet B, call `getOrder` for that `houdiniId`. Expect `404 NOT_FOUND`.
+3. With wallet B, call `getOrder` for a made-up id. The body must be identical to
+   step 2 — same `code`, same message — apart from `requestId`.
+4. With wallet B, call `getOrders`. Wallet A's order must not appear.
+5. With wallet A, call `getOrder` again. Expect `200`.
+
 ---
 
 ## Reference
@@ -485,6 +494,22 @@ The two that matter most: **4 is success** and **5 is expiry**. Prefer the
 | **6** | **`FAILED`** | **Failed at the provider** |
 | 7 | `REFUNDED` | Funds returned |
 | 8 | `DELETED` | Removed |
+
+### Orders are visible only to the wallet that paid
+
+`getOrder`, `getOrders` and the Split group reads return only what the paying wallet
+created (with an API key: what the partner account placed). Anything else is
+indistinguishable from an id that never existed.
+
+- `getOrder` on someone else's order returns `404 NOT_FOUND` — the same body as a
+  made-up id. It never returns `403`.
+- `getOrders` lists only the paying wallet's orders, and a `multiId` that is not yours
+  gives an empty list, not an error.
+- Orders also drop out of the API 48 hours after creation.
+- A Base wallet and a Solana wallet are different payers. If the Base payment is
+  refused before settlement the client retries on Solana, and an order created
+  before the failover then 404s afterwards. Over HTTP transport one wallet is shared
+  by every caller, so they all see each other's orders.
 
 ### Rate limit
 
@@ -509,6 +534,10 @@ takes roughly 15 seconds and can read as a hang. That is expected.
   there is nothing to bind the request to.
 - **No free tool.** First run without a funded wallet fails on every call. Known and
   intentional; a product decision, not a defect.
+- **`getOrder` returns 404 for an order that exists.** Orders are scoped to the wallet
+  that paid for the creating call; see
+  [Orders are visible only to the wallet that paid](#orders-are-visible-only-to-the-wallet-that-paid).
+  File it only if the *same* wallet created and reads the order, inside 48 hours.
 - **A DEX order's `outAmount` is the quote, not the settlement.** It is never
   reconciled after the swap, so it reads a hair high — 0.002929681 against a
   delivered 0.002929389 in one measured case. CEX and private orders *do* reconcile
